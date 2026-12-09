@@ -4184,14 +4184,23 @@ function buildInfluencers(brand,paList){
       phone:(pv&&pv.phone)||c.phone||(shipping&&shipping.phone)||''});
   };
   const csNames=new Set(cs.map(c=>nzName(c.name)));
-  s2.forEach(c=>{ if(isSettleStub(c)&&csNames.has(nzName(c.name))) return; const st=s1ById.get(c.step1Id)||s1ByName.get(nzName(c.name))||null; if(st) usedS1.add(st.id); make('c:'+c.id,st,c,'s2');});
-  cs.forEach(c=>{ if(usedName.has(nzName(c.name))) return; make('a:'+c.id,null,c,'auto'); });
+  // 자동리스트업 사람을 정산하면 예전 코드가 컨택현황에 빈 행(정산 꼬리표)을 따로 만들어, 그 빈 행이 진짜 자동화 행을 가렸다(2026-12-09 _bay.zip 등 4명).
+  //   → 자동화 행이 있으면 꼬리표는 화면에서 빼고, 꼬리표에 적힌 정산 기록만 자동화 행에 얹어 보여 준다(데이터는 그대로).
+  const stubSettle=new Map();
+  s2.forEach(c=>{ if(isStubShape(c)&&csNames.has(nzName(c.name))) stubSettle.set(nzName(c.name),c); });
+  s2.forEach(c=>{ if(stubSettle.get(nzName(c.name))===c) return; const st=s1ById.get(c.step1Id)||s1ByName.get(nzName(c.name))||null; if(st) usedS1.add(st.id); make('c:'+c.id,st,c,'s2');});
+  cs.forEach(c=>{ if(usedName.has(nzName(c.name))) return; const sb=stubSettle.get(nzName(c.name));
+    const cc=sb&&c.infSettled!=='Y'?{...c,...Object.fromEntries(SETTLE_KEYS.filter(k=>sb[k]!=null&&sb[k]!=='').map(k=>[k,sb[k]]))}:c;
+    make('a:'+c.id,null,cc,'auto'); });
   s1.forEach(r=>{ if(usedS1.has(r.id)||usedName.has(nzName(r.name))) return; make('s:'+r.id,r,null,'s1'); });
   rev.forEach(r=>{ if(usedRev.has(r.id)||usedName.has(nzName(r.channelName))) return; make('r:'+r.id,null,null,'rev',r); });
   return out;
 }
 // 정산 때 '컨택현황에 없는 인원'에게 임시로 만들어 두는 빈 행(setInfSettledByName) — 정산 취소 뒤에도 남아 진짜 행(자동화 행)을 가리던 문제(2026-11-30 pmirum_2)
 const SETTLE_STUB_MEMO='영상검수에서 정산 처리됨';
+// 꼬리표 모양(정산 여부와 상관없이 빈 행) — 자동화 행과 겹칠 때 숨기는 기준
+const isStubShape=c=>!!c&&c.memo===SETTLE_STUB_MEMO&&c.dmSent!=='Y'&&c.dealDone!=='Y'&&c.shippingDone!=='✅ 완료'&&c.contractDone!=='✅ 완료'&&!String(c.rate||'').trim()&&!c.link;
+const SETTLE_KEYS=['infSettled','infSettledDate','infPayDate','infNotionDate','infAmount','infFlexAt','privacyPurged','privacyPurgedDate'];
 const isSettleStub=c=>!!c&&c.memo===SETTLE_STUB_MEMO&&c.infSettled!=='Y'&&!c.privacyPurged&&c.dmSent!=='Y'&&c.dealDone!=='Y'&&c.finalDone!=='Y'&&c.shippingDone!=='✅ 완료'&&c.contractDone!=='✅ 완료'&&!String(c.rate||'').trim()&&!c.link;
 const activePas=paList=>(paList||[]).filter(p=>p&&p!=='기타');
 
@@ -4338,7 +4347,12 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
   // 관리자가 여기서 ✓ 입금을 누르면 상세 창의 '광고세팅 및 입금 완료'와 같은 기록(infSettled)이 남는다.
   // 제품 발송이 끝나 계약서를 보내야 하는 사람(제품만 제공=계약서 없음은 이 단계가 아님). 검토 요청 중인 사람은 🙋 검토 요청에 남아 있다가 관리자가 답하면 여기로 온다.
   const contractItems=byStage(STAGE_IDX.contract).filter(i=>i.shipped&&!reqPending(i));
-  const settleItems=byStage(STAGE_IDX.adset).filter(i=>!i.noContract);   // 제품만 제공(무가 시딩)은 입금할 게 없어 뺀다(2026-10-21)
+  // 정산 서류(신분증사본·통장사본)가 PA에 올라와야 정산 요청할 수 있다(2026-12-09 사용자: 이은영 서류 없이 정산 요청이 뜬 문제).
+  //   서류가 없으면 정산 정보에서 빼고 '서류 업로드 대기'로만 보여 준다 → 업로드되면 자동으로 정산 정보에 다시 뜬다.
+  const docsReady=i=>!!(i.privacy&&i.privacy.idFile&&i.privacy.bankFile);
+  const adsetPaid=byStage(STAGE_IDX.adset).filter(i=>!i.noContract);   // 제품만 제공(무가 시딩)은 입금할 게 없어 뺀다(2026-10-21)
+  const settleItems=adsetPaid.filter(docsReady);
+  const docWaitItems=adsetPaid.filter(i=>!docsReady(i));
   // ✓ 정산 요청 = 노션 정산 내역에 올리기(지급(예정)일=다음 월/목, 금액=그 사람 단가) → 성공하면 정산 완료로 기록. 노션이 실패하면 기록하지 않는다.
   const [payAsk,setPayAsk]=useState(null);   // 지급예정일 고르는 창
   // 진행일 = 브리지가 계약서 파일의 계약일자를 읽어 넣는다(2026-12-09). 못 읽으면 노션엔 안 쓰고 needDate → 여기서 진행일 칸을 띄워 담당자가 넣고 다시 요청.
@@ -4402,12 +4416,13 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
   //   그래서 공유 데이터 기준으로도 모은다: 정산 완료(Y)로 기록됐는데 아직 플렉스 준비를 안 누른 사람(infFlexAt 없음).
   //   26.12.09 이전 정산 건은 이미 플렉스로 처리됐으므로 제외.
   const FLEX_SINCE='26.12.09';
-  const flexRows=(brand.step2Rows||[]).filter(r=>r.infSettled==='Y'&&String(r.infSettledDate||'')>=FLEX_SINCE&&!r.infFlexAt);
-  const realOf=r=>{ const i=infsBrand.find(x=>x.contact&&x.contact.id===r.id); return String((i&&i.realName)||r.realName||r.name||'').trim(); };
+  const flexOk=r=>r.infSettled==='Y'&&String(r.infSettledDate||'')>=FLEX_SINCE&&!r.infFlexAt;
+  const flexRows=[...(brand.step2Rows||[]).filter(flexOk).map(r=>({...r,_src:'s2'})),...(brand.claudeStep2Rows||[]).filter(flexOk).map(r=>({...r,_src:'auto'}))];
+  const realOf=r=>{ const nzN=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,''); const i=infsBrand.find(x=>x.contact&&x.contact.id===r.id)||infsBrand.find(x=>nzN(x.name)===nzN(r.name)); return String((i&&i.realName)||r.realName||r.name||'').trim(); };
   const flexList=[...new Set([...flexQ,...flexRows.map(realOf).filter(Boolean)])];
   const flexPrep=async()=>{
     try{ const f=await fetch(NOTION_BRIDGE+'/flex-prep',{method:'POST'}); const j=await f.json().catch(()=>({}));
-      if(f.ok&&j.ok){ saveFlexQ(()=>[]); flexRows.forEach(r=>A.updateStep2Row(r.id,{infFlexAt:today()})); } else alert('플렉스 준비 실패: '+(j.error||f.status));
+      if(f.ok&&j.ok){ saveFlexQ(()=>[]); flexRows.forEach(r=>(r._src==='auto'?A.updateClaudeS2Row:A.updateStep2Row)(r.id,{infFlexAt:today()})); } else alert('플렉스 준비 실패: '+(j.error||f.status));
     }catch(e){ alert('브리지가 꺼져 있어요 — 노션기입_시작.bat 을 먼저 실행하세요'); }
   };
   const settleItem=i=>{ const pc=i.pa&&i.pa!==AUTO_PA?paColor(i.pa):{background:'var(--surface3)',color:'var(--muted)'};
@@ -4595,6 +4610,13 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
             onClick={requestSettleAll}>{allBusy?'전체 정산 요청 중…':`✓ 전체 정산 요청 (${settleItems.length})`}</button>}</h3>
         {settleItems.slice(0,MAX).map(settleItem)}
         {moreRow(settleItems.length,()=>setPop({kind:'settle'}))}
+      </div>}
+      {docWaitItems.length>0&&<div className="todo-box" style={{marginTop:10,marginBottom:4,borderLeft:'4px solid var(--border)'}}>
+        <h3><span>📎</span> 정산 서류 업로드 대기 <span style={{fontWeight:400,color:'var(--muted)'}}>({docWaitItems.length})</span><span style={{fontWeight:400,color:'var(--muted)',fontSize:11}}>신분증사본·통장사본이 PA에 올라와야 정산 요청할 수 있어요 — 올리면 위 정산 정보로 옮겨져요</span></h3>
+        {docWaitItems.map(i=>{ const p=i.privacy||{}; const miss=[!p.idFile&&'신분증사본',!p.bankFile&&'통장사본'].filter(Boolean).join('·');
+          return <div key={i.id} className="todo-item" style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer'}} onClick={()=>openInf(i)}>
+            <span style={{fontWeight:600}}>{i.name}</span>{i.realName&&<span style={{fontSize:12,color:'var(--muted)'}}>{i.realName}</span>}
+            <span style={{marginLeft:'auto',fontSize:12,color:'#e67e22'}}>{miss} 없음</span></div>; })}
       </div>}
       <div style={{marginTop:18}}/>
       {endSum.length>0&&<div className="end-sum">이번 달 종료 · {endSum.map(([k,n],j)=><span key={k}>{j?' · ':''}<b style={{color:END_KINDS[k]}}>{k}</b> {n}</span>)}</div>}
@@ -5242,6 +5264,9 @@ function Step2Panel({ r, brand, H, onClose, onSetAdCode, onSetPostLink, onSettle
   // 🤖 자동화 행의 정산(입금) 기록은 기존 규칙대로 컨택현황 행에 남으므로 그쪽도 본다
   const settledElsewhere=(brand&&brand.step2Rows||[]).some(x=>x.id!==r.id&&x.infSettled==='Y'&&s2nz(x.name)===s2nz(r.name));
   const nc=noContractOf(brand,r);   // 계약서 없는 건(제품만 협찬·계약서 없는 제품) — 진행 단계에서 계약서 칸을 뺀다
+  // 정산 서류(신분증·통장 사본)가 PA에 올라왔는지 — 없으면 입금(정산) 완료 버튼을 막는다(2026-12-09)
+  const payPv=(brand&&brand.privacyRows||[]).find(p=>s2nz(p.channelName)&&s2nz(p.channelName)===s2nz(r.name));
+  const payDocsOk=!!(payPv&&payPv.idFile&&payPv.bankFile);
   const st=s2Stage({...r,...(settledElsewhere?{infSettled:'Y'}:{}),...(nc?{productOnly:'Y'}:{})},rv);
   const privDone=(brand&&brand.privacyRows||[]).some(p=>s2nz(p.channelName)&&s2nz(p.channelName)===s2nz(r.name));
   const handle=igHandle(r.link);
@@ -5489,6 +5514,7 @@ function Step2Panel({ r, brand, H, onClose, onSetAdCode, onSetPostLink, onSettle
     {editCopy('단가','rate','예: 80,000',r.rate,v=>upd({rate:v}))}
     <div className="s2p-btns" style={{marginBottom:8,display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}}><DocStatus brand={brand} r={r} rv={rv} noContract={nc}/><button className="btn s2p-outline" style={{padding:'3px 9px',fontSize:12,minHeight:0,height:'auto',whiteSpace:'nowrap'}} onClick={()=>H.current.onAddPrivacy(r)}>🔒 입금정보·서류 보기</button></div>
     {IS_STAFF?<p className="s2p-help">입금 완료는 관리자가 처리해요.</p>
+      :!nc&&!payDocsOk?<p className="s2p-help" style={{color:'#e67e22'}}>📎 신분증사본·통장사본이 PA에 올라와야 입금(정산) 처리할 수 있어요. 위 '입금정보·서류 보기'에서 올려 주세요.</p>
       :<button className="btn btn-primary s2p-final" onClick={()=>onSettle&&onSettle(r.name,true,{pa,realName:r.realName||(rv&&rv.realName)||''})}>광고세팅 및 입금 완료</button>}</>;
 
   return <>
@@ -8861,10 +8887,9 @@ function AppMain({ authInfo, onLogout }) {
       const rows=b.step2Rows||[];
       const hit=rows.some(r=>nz(r.name)===key);
       if(hit&&!on){ const cleared=rows.map(r=>nz(r.name)===key?{...r,infSettled:'',infSettledDate:'',infPayDate:'',infNotionDate:'',infAmount:'',...(r.stage==='done'?{stage:'adset'}:{})}:r); return {...b,step2Rows:cleared.filter(r=>!(nz(r.name)===key&&isSettleStub(r)))}; }
-      if(hit) return {...b,step2Rows:rows.map(r=>nz(r.name)===key?{...r,infSettled:on?'Y':'',infSettledDate:on?today():'',...(on?((ctx&&ctx.extra)||{}):{infPayDate:'',infNotionDate:'',infAmount:'',...(r.stage==='done'?{stage:'adset'}:{})})}:r)};
-      // 컨택현황에 아직 없는 인원(영상검수에서 바로 정산) — 정산 기록/개인정보 폐기 기준이 step2에 있어야 하므로 최소 행을 만들어 둔다.
+      if(hit) return {...b,step2Rows:rows.map(r=>nz(r.name)===key?{...r,infSettled:on?'Y':'',infSettledDate:on?today():'',...(on?((ctx&&ctx.extra)||{}):{infPayDate:'',infNotionDate:'',infAmount:'',...(r.stage==='done'?{stage:'adset'}:{})})}:r)};      // 컨택현황에 아직 없는 인원(영상검수에서 바로 정산) — 정산 기록/개인정보 폐기 기준이 step2에 있어야 하므로 최소 행을 만들어 둔다.
       if(!on) return b; // 취소인데 대상 행이 없으면 할 일 없음
-      return {...b,step2Rows:[...rows,{id:makeId(),date:today(),name:channelName||'',link:'',followers:'',pa:(ctx&&ctx.pa)||'',category:'',contactStatus:'컨택 완료',dmSent:'N',dealDone:'N',finalDone:'N',rate:'',shipDate:'',expectedPost:'',shippingDone:'미완료',contractDone:'미완료',contractUrl:'',memo:'영상검수에서 정산 처리됨',infSettled:'Y',infSettledDate:today()}]};
+      return {...b,step2Rows:[...rows,{id:makeId(),date:today(),name:channelName||'',link:'',followers:'',pa:(ctx&&ctx.pa)||'',category:'',contactStatus:'컨택 완료',dmSent:'N',dealDone:'N',finalDone:'N',rate:'',shipDate:'',expectedPost:'',shippingDone:'미완료',contractDone:'미완료',contractUrl:'',memo:'영상검수에서 정산 처리됨',infSettled:'Y',infSettledDate:today(),...((ctx&&ctx.extra)||{})}]};
     });
   }
 
