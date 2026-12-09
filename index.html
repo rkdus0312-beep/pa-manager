@@ -4341,21 +4341,62 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
   const settleItems=byStage(STAGE_IDX.adset).filter(i=>!i.noContract);   // 제품만 제공(무가 시딩)은 입금할 게 없어 뺀다(2026-10-21)
   // ✓ 정산 요청 = 노션 정산 내역에 올리기(지급(예정)일=다음 월/목, 금액=그 사람 단가) → 성공하면 정산 완료로 기록. 노션이 실패하면 기록하지 않는다.
   const [payAsk,setPayAsk]=useState(null);   // 지급예정일 고르는 창
-  const requestSettle=async i=>{
+  // 진행일 = 브리지가 계약서 파일의 계약일자를 읽어 넣는다(2026-12-09). 못 읽으면 노션엔 안 쓰고 needDate → 여기서 진행일 칸을 띄워 담당자가 넣고 다시 요청.
+  const payMem=useRef({});   // 진행일만 넣고 다시 요청할 때 지급일을 또 묻지 않게
+  const [dateIn,setDateIn]=useState({});
+  const requestSettle=async(i,manualDate)=>{
     const c=i.contact||{}; const real=String(i.realName||c.realName||'').trim();
     const amt=String(c.rate||'').replace(/[^\d]/g,'');
     if(!real||!amt){ alert(i.name+' — '+[!real&&'본명(실명)',!amt&&'단가'].filter(Boolean).join('·')+'이(가) 비어 있어요.\n상세 창에서 채운 뒤 다시 눌러 주세요.'); return; }
-    const pay=await new Promise(res=>setPayAsk({name:i.name,real,amt,pays:payDayOptions(4),res}));
+    const pay=(manualDate&&payMem.current[i.id])||await new Promise(res=>setPayAsk({name:i.name,real,amt,pays:payDayOptions(4),res}));
     if(!pay) return;
+    payMem.current[i.id]=pay;
     setReqSt(p=>({...p,[i.id]:'busy'}));
     try{
-      const r=await fetch(NOTION_BRIDGE+'/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({realName:real,amount:amt,payDate:pay})});
+      const r=await fetch(NOTION_BRIDGE+'/settle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({realName:real,amount:amt,payDate:pay,brand:brandNote,...(manualDate?{manualDate}:{})})});
       const j=await r.json().catch(()=>({}));
-      if(!(r.ok&&j.ok)){ setReqSt(p=>({...p,[i.id]:'err:'+(j.error||('HTTP '+r.status))})); return; }
-      act.next(i,false,{infPayDate:pay,infNotionDate:today(),infAmount:amt});
-      saveFlexQ(q=>[...q.filter(n=>n!==real),real]);
-      setReqSt(p=>{const n={...p};delete n[i.id];return n;});
-    }catch(e){ setReqSt(p=>({...p,[i.id]:'err:브리지가 꺼져 있어요 — 노션기입_시작.bat 실행 후 다시 눌러 주세요'})); }
+      settleDone(i,j,r.ok,{real,amt,pay});
+    }catch(e){ setReqSt(p=>({...p,[i.id]:'err:'+BRIDGE_OFF})); }
+  };
+  // 비고에 적을 브랜드(2026-12-09 사용자: 해트케/베이스튠)
+  const brandNote=(brand&&brand.name)||'';
+  const BRIDGE_OFF='브리지가 꺼져 있어요 — 노션기입_시작.bat 실행 후 다시 눌러 주세요';
+  // 한 사람 결과 반영 — 성공: 정산 완료 기록 · needDate: 진행일 칸 · 그 밖: 오류 표시
+  const settleDone=(i,j,httpOk,{real,amt,pay})=>{
+    if(j&&j.needDate){ setReqSt(p=>({...p,[i.id]:'date:'+(j.error||'진행일을 넣어 주세요')})); return; }
+    if(!(httpOk&&j&&j.ok)){ setReqSt(p=>({...p,[i.id]:'err:'+((j&&j.error)||'요청 실패')})); return; }
+    delete payMem.current[i.id];
+    act.next(i,false,{infPayDate:pay,infNotionDate:today(),infAmount:amt});
+    saveFlexQ(q=>[...q.filter(n=>n!==real),real]);
+    setReqSt(p=>{const n={...p};delete n[i.id];return n;});
+  };
+  // ✓ 전체 정산 요청(2026-12-09) — 정산 정보에 있는 사람 전부를 지급일 한 번만 골라 차례대로 노션에 올린다(브리지 /settle-batch: 한 명씩 순서대로).
+  //   본명·단가가 빈 사람은 빼고 알려 준다. 계약일자를 못 읽은 사람은 그 줄에 진행일 칸이 뜬다(나머지는 계속 진행).
+  const [allBusy,setAllBusy]=useState(false);
+  const requestSettleAll=async()=>{
+    const ready=[], skip=[];
+    for(const i of settleItems){
+      const st=reqSt[i.id]||''; if(st==='busy') continue;
+      const c=i.contact||{}; const real=String(i.realName||c.realName||'').trim(); const amt=String(c.rate||'').replace(/[^\d]/g,'');
+      if(!real||!amt){ skip.push(i.name+'('+[!real&&'본명',!amt&&'단가'].filter(Boolean).join('·')+' 없음)'); continue; }
+      ready.push({i,real,amt});
+    }
+    if(!ready.length){ alert('정산 요청할 사람이 없어요.'+(skip.length?'\n\n빠진 사람: '+skip.join(', '):'')); return; }
+    if(skip.length&&!window.confirm(`본명·단가가 비어 있는 ${skip.length}명은 빼고 진행할게요:\n${skip.join(', ')}\n\n나머지 ${ready.length}명을 정산 요청할까요?`)) return;
+    const total=ready.reduce((s,x)=>s+Number(x.amt),0);
+    const pay=await new Promise(res=>setPayAsk({name:`정산 정보 전체 ${ready.length}명`,real:ready.map(x=>x.real).join(', '),amt:String(total),pays:payDayOptions(4),res}));
+    if(!pay) return;
+    setAllBusy(true);
+    ready.forEach(x=>{ payMem.current[x.i.id]=pay; });
+    setReqSt(p=>{const n={...p}; ready.forEach(x=>{n[x.i.id]='busy';}); return n;});
+    try{
+      const r=await fetch(NOTION_BRIDGE+'/settle-batch',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({rows:ready.map(x=>({key:x.i.id,realName:x.real,amount:x.amt,payDate:pay,brand:brandNote}))})});
+      const j=await r.json().catch(()=>({}));
+      if(!Array.isArray(j.results)){ const msg=j.error||('HTTP '+r.status); setReqSt(p=>{const n={...p}; ready.forEach(x=>{n[x.i.id]='err:'+msg;}); return n;}); return; }
+      for(const x of ready){ const res=j.results.find(q=>q.key===x.i.id)||{error:'결과 없음'}; settleDone(x.i,res,true,{real:x.real,amt:x.amt,pay}); }
+    }catch(e){ setReqSt(p=>{const n={...p}; ready.forEach(x=>{n[x.i.id]='err:'+BRIDGE_OFF;}); return n;}); }
+    finally{ setAllBusy(false); }
   };
   const flexPrep=async()=>{
     try{ const f=await fetch(NOTION_BRIDGE+'/flex-prep',{method:'POST'}); const j=await f.json().catch(()=>({}));
@@ -4370,6 +4411,14 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
         {!paFocus&&<span className="pa-badge" style={pc}>{i.pa||'미지정'}</span>}
         <span className="todo-stage" style={{background:c+'22',color:c}}>정산{rate?' · '+fmtMoney(rate):''}</span>
         {!isStaff&&(()=>{ const st=reqSt[i.id]||''; const bad=st.startsWith('err:');
+          if(st.startsWith('date:')){ const v=dateIn[i.id]||'';
+            return <span style={{display:'inline-flex',alignItems:'center',gap:6}} onClick={e=>e.stopPropagation()}>
+              <span style={{fontSize:10,color:'var(--red)',maxWidth:260}} title={st.slice(5)}>⚠ 계약일자를 못 읽었어요 — 진행일</span>
+              <input type="date" value={v} onChange={e=>setDateIn(p=>({...p,[i.id]:e.target.value}))} style={{fontSize:11,padding:'1px 4px'}}/>
+              <button className="btn btn-outline btn-sm" style={{padding:'2px 7px'}} disabled={!v} title="이 진행일로 노션에 올리고 정산 요청해요"
+                onClick={()=>requestSettle(i,v)}>진행일 넣고 요청</button>
+              <button className="btn btn-ghost btn-sm" style={{padding:'2px 5px'}} title="취소" onClick={()=>{ delete payMem.current[i.id]; setReqSt(p=>{const n={...p};delete n[i.id];return n;}); }}>×</button>
+            </span>; }
           return <>{bad&&<span style={{fontSize:10,color:'var(--red)',maxWidth:240}} title={st.slice(4)}>❌ {st.slice(4,60)}</span>}
             <button className="btn btn-outline btn-sm" style={{padding:'2px 7px'}} disabled={st==='busy'} title="노션 정산 내역에 올리고 정산 요청해요"
               onClick={e=>{e.stopPropagation(); requestSettle(i);}}>{st==='busy'?'노션 작성 중…':bad?'다시 요청':'✓ 정산 요청'}</button></>; })()}
@@ -4533,7 +4582,10 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
         <span style={{fontSize:11,color:'var(--dim)'}}>모아서 한 번에 눌러 주세요 · 대시보드에서 서류·계좌를 확인한 뒤 플렉스로 보내요</span>
       </div>}
       {settleItems.length>0&&<div className="todo-box" style={{marginTop:18,marginBottom:4,borderLeft:'4px solid '+INF_STAGES[STAGE_IDX.adset].color}}>
-        <h3><span style={{color:INF_STAGES[STAGE_IDX.adset].color}}>💰</span> 정산 정보 <span style={{fontWeight:400,color:'var(--muted)'}}>({settleItems.length})</span><span style={{fontWeight:400,color:'var(--muted)',fontSize:11}}>광고코드·입금정보까지 끝난 사람 — {isStaff?'관리자가 정산 요청해요':'누르면 노션에 올리고 정산 요청돼요'}</span></h3>
+        <h3><span style={{color:INF_STAGES[STAGE_IDX.adset].color}}>💰</span> 정산 정보 <span style={{fontWeight:400,color:'var(--muted)'}}>({settleItems.length})</span><span style={{fontWeight:400,color:'var(--muted)',fontSize:11}}>광고코드·입금정보까지 끝난 사람 — {isStaff?'관리자가 정산 요청해요':'누르면 노션에 올리고 정산 요청돼요'}</span>
+          {!isStaff&&settleItems.length>1&&<button className="btn btn-primary btn-sm" style={{marginLeft:'auto',padding:'3px 10px'}} disabled={allBusy}
+            title="목록의 모든 사람을 지급일 한 번만 골라 차례대로 노션에 올리고 정산 요청해요"
+            onClick={requestSettleAll}>{allBusy?'전체 정산 요청 중…':`✓ 전체 정산 요청 (${settleItems.length})`}</button>}</h3>
         {settleItems.slice(0,MAX).map(settleItem)}
         {moreRow(settleItems.length,()=>setPop({kind:'settle'}))}
       </div>}
