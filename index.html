@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PA Manager (ey)</title>
+<title>PA Manager (gy)</title>
 <style>
 :root {
   --bg:#eef0f4;--surface:#ffffff;--surface2:#f4f6f9;--surface3:#e9ecf2;
@@ -4398,9 +4398,16 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
     }catch(e){ setReqSt(p=>{const n={...p}; ready.forEach(x=>{n[x.i.id]='err:'+BRIDGE_OFF;}); return n;}); }
     finally{ setAllBusy(false); }
   };
+  // 플렉스 대기 명단(2026-12-09 수정) — 이 브라우저에만 저장되던 목록(flexQ)은 다른 창·옛 주소에서 요청한 사람이 빠졌다.
+  //   그래서 공유 데이터 기준으로도 모은다: 정산 완료(Y)로 기록됐는데 아직 플렉스 준비를 안 누른 사람(infFlexAt 없음).
+  //   26.12.09 이전 정산 건은 이미 플렉스로 처리됐으므로 제외.
+  const FLEX_SINCE='26.12.09';
+  const flexRows=(brand.step2Rows||[]).filter(r=>r.infSettled==='Y'&&String(r.infSettledDate||'')>=FLEX_SINCE&&!r.infFlexAt);
+  const realOf=r=>{ const i=infsBrand.find(x=>x.contact&&x.contact.id===r.id); return String((i&&i.realName)||r.realName||r.name||'').trim(); };
+  const flexList=[...new Set([...flexQ,...flexRows.map(realOf).filter(Boolean)])];
   const flexPrep=async()=>{
     try{ const f=await fetch(NOTION_BRIDGE+'/flex-prep',{method:'POST'}); const j=await f.json().catch(()=>({}));
-      if(f.ok&&j.ok) saveFlexQ(()=>[]); else alert('플렉스 준비 실패: '+(j.error||f.status));
+      if(f.ok&&j.ok){ saveFlexQ(()=>[]); flexRows.forEach(r=>A.updateStep2Row(r.id,{infFlexAt:today()})); } else alert('플렉스 준비 실패: '+(j.error||f.status));
     }catch(e){ alert('브리지가 꺼져 있어요 — 노션기입_시작.bat 을 먼저 실행하세요'); }
   };
   const settleItem=i=>{ const pc=i.pa&&i.pa!==AUTO_PA?paColor(i.pa):{background:'var(--surface3)',color:'var(--muted)'};
@@ -4576,8 +4583,8 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
         {moreRow(contractItems.length,()=>setPop({kind:'contract'}))}
       </div>}
       {payAsk&&<PayDateDialog ask={payAsk} onDone={v=>{ const r=payAsk.res; setPayAsk(null); r(v); }}/>}
-      {!isStaff&&flexQ.length>0&&<div className="todo-box" style={{marginTop:18,marginBottom:4,display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
-        <span style={{fontSize:12,color:'var(--muted)'}}>정산 요청 {flexQ.length}명 — {flexQ.slice(0,4).join(', ')}{flexQ.length>4?' 외':''}</span>
+      {!isStaff&&flexList.length>0&&<div className="todo-box" style={{marginTop:18,marginBottom:4,display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+        <span style={{fontSize:12,color:'var(--muted)'}}>정산 요청 {flexList.length}명 — {flexList.slice(0,4).join(', ')}{flexList.length>4?' 외':''}</span>
         <button className="btn btn-primary btn-sm" onClick={flexPrep}>플렉스 업로드 준비</button>
         <span style={{fontSize:11,color:'var(--dim)'}}>모아서 한 번에 눌러 주세요 · 대시보드에서 서류·계좌를 확인한 뒤 플렉스로 보내요</span>
       </div>}
@@ -7244,7 +7251,7 @@ function GuideView({ brand }) {
   const bId=brand?.id;
   return <div className="guide-page">
     <div className="guide-section">
-      <div className="guide-h1">📖 PA Manager (ey) 사용 가이드</div>
+      <div className="guide-h1">📖 PA Manager (gy) 사용 가이드</div>
       <div className="guide-sub">인플루언서 협업 전체 흐름을 한 곳에서 관리합니다.<br/>리스트업 → 컨택 → 계약서 작성 → 제품 발송 → 영상 검수 → 업로드</div>
     </div>
 
@@ -7644,7 +7651,7 @@ function LoginScreen({ onLogin }) {
 
   return <div className="login-wrap">
     <div className="login-box">
-      <div className="login-logo">PA<span>Manager</span>(ey)</div>
+      <div className="login-logo">PA<span>Manager</span>(gy)</div>
       <div className="login-sub">관리자가 제공한 계정으로 로그인하세요</div>
       <form onSubmit={submit}>
         <div className="login-lbl">아이디</div>
