@@ -4449,6 +4449,19 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
   // 🙋 검토 요청 — 알바가 메모와 함께 올린 건. 여기서 바로 진행/보류/패스(패스=거절 처리)
   const rqOf=i=>(i.contact&&i.contact.reviewReq)||{};
   const reqItems=infs.filter(i=>i.status==='active'&&rqOf(i).status==='요청');
+  // 관리자 할 일 2칸 정리(2026-12-17) — 🤝 협업 진행 중(매니저 메시지, 최신순) / ✅ 승인 대기(답장 온 날 최신순).
+  // 승인 대기에 있는 사람은 협업 진행 중에서 뺀다 — 일부러 승인 안 누른 사람들 때문에 진짜 봐야 할 요청이 밀려 누락되던 문제.
+  const atMs=s=>{ const m=String(s||'').match(/(\d{2,4})\D(\d{1,2})\D(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?/); if(!m) return 0; let y=+m[1]; if(y<100) y+=2000; return new Date(y,+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0)).getTime(); };
+  const reqWhen=i=>{ const rq=rqOf(i); let t=Math.max(+rq.reqTs||0,atMs(rq.reqAt)); threadOf(i.contact||{}).forEach(e=>{ if(e.who!=='관리자'&&e.kind!=='확인') t=Math.max(t,+e.ts||0,atMs(e.at)); }); return t; };
+  const apvWhen=i=>atMs(i.contact&&i.contact.replyDate);
+  const daysAgo=t=>{ if(!t) return null; const d0=new Date(); d0.setHours(0,0,0,0); const d1=new Date(t); d1.setHours(0,0,0,0); return Math.round((d0-d1)/86400000); };
+  const whenTag=(t,newLbl)=>{ const d=daysAgo(t); if(d==null) return null; const dt=new Date(t), md=(dt.getMonth()+1)+'/'+dt.getDate(), old=d>3;
+    return <>{d<=0&&<span className="todo-stage" style={{background:'#3b82f622',color:'#2563eb'}}>{newLbl}</span>}
+      {old&&<span className="todo-stage" style={{background:'#ef444422',color:'#dc2626'}}>{d}일 지남</span>}
+      <span style={{fontSize:11,color:old?'#dc2626':'var(--muted)',whiteSpace:'nowrap'}}>{md} · {d<=0?'오늘':d+'일 전'}</span></>; };
+  const apvIds=new Set(approvalWait.map(i=>i.id));
+  const coopItems=reqItems.filter(i=>!apvIds.has(i.id)).map(i=>[reqWhen(i),i]).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
+  const apvList=approvalWait.map(i=>[apvWhen(i),i]).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
   // 관리자가 답했고 담당자가 아직 확인 안 한 건 + (2026-11-20) 진행 버튼 없이 관리자가 메모만 남긴 건도 — 승인·메모만 하고 넘어가도 담당자 할 일에 뜬다
   const ansItems=infs.filter(i=>i.status==='active'&&((rvAnswered(rqOf(i).status)&&!rqOf(i).ack)||adminUnread(i.contact)));
   // 💬 관리자 답변 — 진행/보류 답이 달린 건. 담당자가 확인(✓)해야 사라진다. 매니저 할 일 맨 위에 보인다(2026-11-11)
@@ -4465,6 +4478,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
     return <div key={i.id} className="todo-item" style={{flexWrap:'wrap'}} onClick={()=>openInf(i)}>
       <span className="todo-name">{i.name}</span>
       <div className="todo-right">
+        {whenTag(reqWhen(i),'새 요청')}
         {!paFocus&&<span className="pa-badge" style={pc}>{i.pa||'미지정'}</span>}
       </div>
       {lm&&<div style={{width:'100%',fontSize:11,color:'var(--muted)',marginTop:2,whiteSpace:'pre-wrap'}}><b style={{color:'var(--text)'}}>{lm.who}</b> {lm.text}</div>}
@@ -4482,24 +4496,34 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
       <span style={{minWidth:0,flex:1}}><span className="todo-name" style={{display:'block'}}>{i.name}</span>
         {memoLine(c.memo)&&<div className="memo-line" title={c.memo}>{memoLine(c.memo)}</div>}</span>
       <div className="todo-right">
+        {whenTag(apvWhen(i),'새 답장')}
         {!paFocus&&<span className="pa-badge" style={pc}>{i.pa||'미지정'}</span>}
         {isStaff?<span className="todo-stage" style={{background:'var(--surface3)',color:'var(--muted)'}}>승인 대기</span>:<>
           <button className="btn btn-outline btn-sm" style={{padding:'2px 7px'}} title="승인 — 매니저가 소통 진행" onClick={e=>{e.stopPropagation(); apvOk(i);}}>✓ 승인</button>
           <button className="btn btn-outline btn-sm" style={{padding:'2px 7px'}} title="승인 안 함 → 거절(보관)" onClick={e=>{e.stopPropagation(); if(confirm(`${i.name} — 거절 처리할까요?`)) act.up(i,{approved:'',approveDate:'',contactStatus:'거절',endReason:autoEndReason(c),rejectDate:c.rejectDate||today()});}}>거절</button></>}
       </div>
     </div>; };
-  const bossTodo=(bossItems.length||dropShip.length||reqItems.length||approvalWait.length)?[
-    ...(approvalWait.length?[<div key="apv" className="todo-group">
-      <div className="todo-group-h" style={{color:'#2c5aa0'}}>✅ 답장 옴 · 승인 대기 <span>{approvalWait.length}</span><span className="todo-group-sub">자동리스트업</span></div>
-      {approvalWait.slice(0,MAX).map(apvItem)}{moreRow(approvalWait.length,()=>setPop({kind:'apv'}))}
-    </div>]:[]),
-    ...(reqItems.length?[<div key="rvq" className="todo-group">
-      <div className="todo-group-h" style={{color:'#f59e0b'}}>🙋 검토 요청 <span>{reqItems.length}</span></div>
-      {reqItems.slice(0,MAX).map(rvItem)}{moreRow(reqItems.length,()=>setPop({kind:'rv'}))}
-    </div>]:[]),
-    <div key="boss" className="todo-group">
-      {dropShip.map(dropItem)}
-      {bossItems.slice(0,MAX).map(item)}{moreRow(bossItems.length,()=>setPop({kind:'boss'}))}
+  const extraTodo=dropShip.length+bossItems.length;   // 제품 회수 확인·제품발송 등 처리할 일 — 협업 진행 중 칸 맨 아래에 붙인다
+  const bossTotal=coopItems.length+apvList.length+extraTodo;
+  const jumpTo=id=>{ const el=document.getElementById(id); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); };
+  const bossTodo=bossTotal?[
+    <div key="sum" style={{display:'flex',gap:8,margin:'0 0 10px'}}>
+      {[['🤝 협업 진행 중',coopItems.length,'todo-coop'],['✅ 승인 대기',apvList.length,'todo-apv']].map(([l,n,id])=>
+        <div key={id} onClick={()=>jumpTo(id)} title="누르면 그 칸으로 이동"
+          style={{flex:1,cursor:'pointer',background:'var(--surface2)',border:'1px solid var(--border)',borderRadius:8,padding:'6px 10px',fontSize:12}}>
+          {l} <b style={{fontSize:16,marginLeft:4}}>{n}</b></div>)}
+    </div>,
+    <div key="coop" id="todo-coop" className="todo-group">
+      <div className="todo-group-h" style={{color:'#f59e0b'}}>🤝 협업 진행 중 <span>{coopItems.length}</span><span className="todo-group-sub">매니저 메시지 · 최신순</span></div>
+      {coopItems.length?coopItems.slice(0,MAX).map(rvItem):<div className="todo-none">새 메시지 없음 ✓</div>}{moreRow(coopItems.length,()=>setPop({kind:'rv'}))}
+      {extraTodo>0&&<div style={{marginTop:6,borderTop:'1px dashed var(--border)',paddingTop:4}}>
+        {dropShip.map(dropItem)}
+        {bossItems.slice(0,MAX).map(item)}{moreRow(bossItems.length,()=>setPop({kind:'boss'}))}
+      </div>}
+    </div>,
+    <div key="apv" id="todo-apv" className="todo-group">
+      <div className="todo-group-h" style={{color:'#2c5aa0'}}>✅ 승인 대기 <span>{apvList.length}</span><span className="todo-group-sub">답장 온 날 · 최신순</span></div>
+      {apvList.length?apvList.slice(0,MAX).map(apvItem):<div className="todo-none">승인 대기 없음 ✓</div>}{moreRow(apvList.length,()=>setPop({kind:'apv'}))}
     </div>
   ]:[];
 
@@ -4548,8 +4572,8 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
       {l.length?(q?l:l.slice(0,MAX)).map(item):<div className="todo-none" style={{paddingLeft:16}}>{q?"'"+talkQ[p]+"' 없음":'할 일 없음 ✓'}</div>}{!q&&moreRow(l.length,()=>setPop({kind:'pa',pa:p}))}
     </div>;});
 
-  const popList=!pop?[]:pop.kind==='ans'?ansItems:pop.kind==='rv'?reqItems:pop.kind==='apv'?approvalWait:pop.kind==='settle'?settleItems:pop.kind==='contract'?contractItems:pop.kind==='boss'?bossItems:((groups[pop.pa]||[]).slice().sort((a,b)=>b.stage-a.stage));
-  const popTitle=!pop?'':pop.kind==='ans'?'💬 관리자 답변':pop.kind==='rv'?'🙋 검토 요청':pop.kind==='apv'?'✅ 승인 대기':pop.kind==='settle'?'💰 정산 대기':pop.kind==='contract'?'📝 계약서 보낼 사람':pop.kind==='boss'?'🔴 관리자 할 일':'🟡 '+pop.pa+' 할 일';
+  const popList=!pop?[]:pop.kind==='ans'?ansItems:pop.kind==='rv'?coopItems:pop.kind==='apv'?apvList:pop.kind==='settle'?settleItems:pop.kind==='contract'?contractItems:pop.kind==='boss'?bossItems:((groups[pop.pa]||[]).slice().sort((a,b)=>b.stage-a.stage));
+  const popTitle=!pop?'':pop.kind==='ans'?'💬 관리자 답변':pop.kind==='rv'?'🤝 협업 진행 중':pop.kind==='apv'?'✅ 승인 대기':pop.kind==='settle'?'💰 정산 대기':pop.kind==='contract'?'📝 계약서 보낼 사람':pop.kind==='boss'?'🔴 관리자 할 일':'🟡 '+pop.pa+' 할 일';
   const popUp=pop&&<div className="overlay" onClick={e=>e.target===e.currentTarget&&setPop(null)}>
     <div className="modal" style={{maxWidth:620}}>
       <div className="modal-title">{popTitle} <span style={{fontWeight:400,color:'var(--muted)'}}>{popList.length}명</span></div>
@@ -4623,7 +4647,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
       {dupTalk.length>0&&!paFocus&&<div className="talk-dup">⚠️ 두 명 이상이 동시에 연락 중: {dupTalk.slice(0,8).map(d=>d.name+' ('+d.pas.join(', ')+')').join(' · ')}{dupTalk.length>8?` 외 ${dupTalk.length-8}명`:''}</div>}
       <div className="todo-grid">
         <div className="todo-box">
-          <h3><span style={{color:'#e74c3c'}}>🔴</span> 관리자 할 일 {bossItems.length+dropShip.length+reqItems.length+approvalWait.length>0&&<span style={{fontWeight:400,color:'var(--muted)'}}>({bossItems.length+dropShip.length+reqItems.length+approvalWait.length})</span>}</h3>
+          <h3><span style={{color:'#e74c3c'}}>🔴</span> 관리자 할 일 {bossTotal>0&&<span style={{fontWeight:400,color:'var(--muted)'}}>({bossTotal})</span>}</h3>
           {bossTodo.length?bossTodo:empty}
         </div>
         <div className="todo-box">
