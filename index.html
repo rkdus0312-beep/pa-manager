@@ -1895,6 +1895,8 @@ const extrasText=(brand,extras)=>(extras||[]).filter(e=>e&&String(e.product||'')
 const rvAnswer=(rq,status,reply)=>({...(rq||{}),status,reply:reply||'',replyAt:today(),ack:'',ackAt:'',ackBy:''});   // 새 답변이면 담당자 확인도 처음부터
 const rvStamp=()=>{ const d=new Date(), z=n=>String(n).padStart(2,'0'); return today()+' '+z(d.getHours())+':'+z(d.getMinutes()); };
 const rvAck=(rq,by)=>({...(rq||{}),ack:'Y',ackAt:rvStamp(),ackBy:by||''});   // 담당자가 관리자 답변을 확인한 시각
+// 관리자가 답장 없이 메모만 읽고 [✓ 확인] (2026-12-29 사용자) — 요청이 풀리고 담당자 할 일에는 안 뜬다. 담당자가 새 메모를 보내면 다시 '요청'이 된다.
+const rvSeen=rq=>({...(rq||{}),status:'확인',seenAt:rvStamp()});
 const rvAnswered=s=>s==='진행'||s==='보류'||s==='답변';   // 관리자가 답한 상태 ('진행·보류'는 옛 버튼 시절 기록, '답변'=메모로 답장)
 const rvWho=pa=>{ const s=String(pa||'').trim(); return s&&s!==AUTO_PA?s:'담당자'; };
 /* 메모·검토 요청 대화 기록(2026-11-17) — 컨택 행의 r.thread=[{who,text,at,kind,ts}] 에 쌓기만 한다(지우지 않음).
@@ -4308,7 +4310,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
     </div>
   );
   const MAX=5;
-  const item=i=>{
+  const item=(i,_n,_all,memoTag)=>{
     const s=INF_STAGES[i.stage];
     const canAdv=act.canNext(i,isStaff);
     const pc=i.pa&&i.pa!==AUTO_PA?paColor(i.pa):{background:'var(--surface3)',color:'var(--muted)'};
@@ -4317,6 +4319,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
         {memoLine(i.contact&&i.contact.memo)&&<div className="memo-line" title={i.contact.memo}>{memoLine(i.contact.memo)}</div>}</span>
       <div className="todo-right">
         {!paFocus&&<span className="pa-badge" style={pc}>{i.pa||'미지정'}</span>}
+        {memoTag===true&&<span className="todo-stage" title="담당자 메모를 아직 확인하지 않았어요 — 보내기 전에 읽어 보세요" style={{background:'#f59e0b22',color:'#b45309'}}>메모 있음</span>}
         <span className="todo-stage" style={{background:s.color+'22',color:s.color}}>{s.short}</span>
         {canAdv&&<button className="btn btn-outline btn-sm" title={INF_NEXT_LABEL[i.stage]} style={{padding:'2px 7px'}}
           onClick={e=>{e.stopPropagation(); if(confirm(`${i.name} — ${INF_NEXT_LABEL[i.stage]} 처리할까요?`)) act.next(i,isStaff);}}>→</button>}
@@ -4330,7 +4333,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
   // 어느 단계 할 일인지는 각 줄의 단계 배지(제품발송/계약서)로 구분된다.
   // 이미 다 처리된 건(최종완료 = 영상·광고코드까지 끝, 광고세팅·입금완료 단계)은 할 일에 안 띄운다 — 카드 숫자에는 그대로 둠
   const bossStages=INF_STAGES.filter(s=>s.role==='boss'&&s.key!=='adset'&&s.key!=='contract');   // 계약서 단계는 아래 '📝 계약서 정보' 상자로 따로(2026-11-24)
-  // 검토 요청 중(조건·단가 미정)인 사람은 계약서를 보낼 때가 아니다. 계약서 상자는 '제품 발송이 실제로 끝난 사람'만(제품 발송 → 계약서 순서, 2026-11-24).
+  // 계약서 상자는 '제품 발송이 실제로 끝난 사람'만(제품 발송 → 계약서 순서, 2026-11-24).
   // 영상검수 행만 있고 제품 발송은 안 끝난 사람도 계약서 단계로 잡히는데, 그런 사람은 예전처럼 관리자 할 일에 둔다.
   const reqPending=i=>!!(i.contact&&i.contact.reviewReq&&i.contact.reviewReq.status==='요청');
   const contractHeld=byStage(STAGE_IDX.contract).filter(i=>!i.shipped&&!reqPending(i));
@@ -4347,8 +4350,10 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
     </div>; };
   // 💰 정산 대기(2026-10-14) — 광고코드까지 끝나 인플루언서 입금만 남은 사람(광고세팅·입금 단계).
   // 관리자가 여기서 ✓ 입금을 누르면 상세 창의 '광고세팅 및 입금 완료'와 같은 기록(infSettled)이 남는다.
-  // 제품 발송이 끝나 계약서를 보내야 하는 사람(제품만 제공=계약서 없음은 이 단계가 아님). 검토 요청 중인 사람은 🙋 검토 요청에 남아 있다가 관리자가 답하면 여기로 온다.
-  const contractItems=byStage(STAGE_IDX.contract).filter(i=>i.shipped&&!reqPending(i));
+  // 제품 발송이 끝나 계약서를 보내야 하는 사람(제품만 제공=계약서 없음은 이 단계가 아님).
+  // 2026-12-29 사용자: 담당자가 메모만 남겨도 '요청'이 돼 계약서가 안 떴다 → 요청이 남아 있어도 띄우고 '메모 있음' 표시만 붙인다.
+  const contractItems=byStage(STAGE_IDX.contract).filter(i=>i.shipped);
+  const contractItem=i=>item(i,0,null,reqPending(i));
   // 정산 서류(신분증사본·통장사본)가 PA에 올라와야 정산 요청할 수 있다(2026-12-09 사용자: 이은영 서류 없이 정산 요청이 뜬 문제).
   //   서류가 없으면 정산 정보에서 빼고 '서류 업로드 대기'로만 보여 준다 → 업로드되면 자동으로 정산 정보에 다시 뜬다.
   const docsReady=i=>!!(i.privacy&&i.privacy.idFile&&i.privacy.bankFile);
@@ -4487,6 +4492,8 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
         {preShipIds.has(i.id)&&<span className="todo-stage" style={{background:'#f59e0b22',color:'#b45309'}}>검토 요청 · 출고 전</span>}
         {whenTag(reqWhen(i),'새 요청')}
         {!paFocus&&<span className="pa-badge" style={pc}>{i.pa||'미지정'}</span>}
+        {!isStaff&&i.shipped&&rqOf(i).status==='요청'&&<button className="btn btn-outline btn-sm" style={{padding:'2px 7px'}} title="답장 없이 읽음 처리 — 메모는 그대로 남아요"
+          onClick={e=>{e.stopPropagation(); act.up(i,{reviewReq:rvSeen(rqOf(i)),thread:thAppend(i.contact,'관리자','✓ 확인','확인')});}}>✓ 확인</button>}
       </div>
       {lm&&<div style={{width:'100%',fontSize:11,color:'var(--muted)',marginTop:2,whiteSpace:'pre-wrap'}}><b style={{color:'var(--text)'}}>{lm.who}</b> {lm.text}</div>}
     </div>; };
@@ -4586,7 +4593,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
     <div className="modal" style={{maxWidth:620}}>
       <div className="modal-title">{popTitle} <span style={{fontWeight:400,color:'var(--muted)'}}>{popList.length}명</span></div>
       <div style={{maxHeight:'65vh',overflowY:'auto'}}>
-        {popList.length?popList.map(pop.kind==='ans'?ansRow:pop.kind==='rv'?rvItem:pop.kind==='apv'?decideItem:pop.kind==='settle'?settleItem:item):<div className="todo-none">할 일 없음 ✓</div>}
+        {popList.length?popList.map(pop.kind==='ans'?ansRow:pop.kind==='rv'?rvItem:pop.kind==='apv'?decideItem:pop.kind==='settle'?settleItem:pop.kind==='contract'?contractItem:item):<div className="todo-none">할 일 없음 ✓</div>}
       </div>
       <div className="modal-foot"><button className="btn btn-ghost" onClick={()=>setPop(null)}>닫기</button></div>
     </div>
@@ -4626,7 +4633,7 @@ function DashboardView({ brand, paList, paFocus, setPaFocus, isStaff, A, go, set
       </div>}
       {contractItems.length>0&&<div className="todo-box" style={{marginTop:18,marginBottom:4,borderLeft:'4px solid '+INF_STAGES[STAGE_IDX.contract].color}}>
         <h3><span style={{color:INF_STAGES[STAGE_IDX.contract].color}}>📝</span> 계약서 정보 <span style={{fontWeight:400,color:'var(--muted)'}}>({contractItems.length})</span><span style={{fontWeight:400,color:'var(--muted)',fontSize:11}}>제품 발송까지 끝난 사람 — 계약서를 보내 주세요 (보내면 → 눌러 계약 완료)</span></h3>
-        {contractItems.slice(0,MAX).map(item)}
+        {contractItems.slice(0,MAX).map(contractItem)}
         {moreRow(contractItems.length,()=>setPop({kind:'contract'}))}
       </div>}
       {payAsk&&<PayDateDialog ask={payAsk} onDone={v=>{ const r=payAsk.res; setPayAsk(null); r(v); }}/>}
