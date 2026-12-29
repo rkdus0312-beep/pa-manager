@@ -2724,7 +2724,7 @@ function parseDateKey(s){
 }
 function parseYM(d){const dk=parseDateKey(d);return dk?dk.slice(0,7):null;}
 /* 끝난 이유(2026-10-14) — 거절 버튼은 하나, 누른 시점으로 이유가 정해진다.
-   무응답(DM 후 7일 자동) · 거절(성사 전) · 하차(성사 후 그만둠 — 제품 회수 챙김, 자동 삭제 안 함). */
+   무응답(DM 후 20일 자동) · 거절(성사 전) · 하차(성사 후 그만둠 — 제품 회수 챙김, 자동 삭제 안 함). */
 const END_KINDS={'무응답':'#888888','거절':'#e74c3c','하차':'#8b5cf6'};
 const autoEndReason=r=>(r&&r.dealDone==='Y')?'하차':'거절';
 const endKind=r=>{ if(!r||!(normStatus(r.contactStatus)==='거절'||r.endReason)) return '';
@@ -5145,7 +5145,8 @@ function s2Stage(r,rv){
    (자동화 탭의 '컨택 중'은 자동 DM 발송 표시라 상태값으로 거르지 않고 답장 칸으로만 본다).
    한 번 자동 처리된 행은 noReplyAuto 가 남아, 사람이 거절을 풀면 다시 끌려가지 않는다. */
 // 2026-10-14 사용자: 7일로, 기간 제한 없이 항상(예전엔 14일·8월 DM까지만).
-const NO_REPLY_DAYS=7;
+// 2026-12-29 사용자: 7일 → 20일.
+const NO_REPLY_DAYS=20;
 const NO_REPLY_DM_UNTIL='';
 function isNoReply(r,claude,cutKey){
   if(r.dmSent!=='Y'||r.noReplyAuto||r.endReason) return false;
@@ -5390,7 +5391,7 @@ function Step2Panel({ r, brand, H, onClose, onSetAdCode, onSetPostLink, onSettle
 
   let action=null;
   if(st==='rejected') action=<>
-    <p className="s2p-help"><span className="end-chip" style={{background:END_KINDS[endKind(r)]+'22',color:END_KINDS[endKind(r)],marginRight:6}}>{endKind(r)}</span>{r.endReason==='무응답'?`DM 후 ${NO_REPLY_DAYS}일 동안 답장이 없어 자동으로 옮겼어요.`:{거절:'협업이 성사되지 않았어요.',하차:'협업 성사 후 진행을 그만뒀어요.'}[endKind(r)]||''}{r.rejectDate?` (거절일 ${r.rejectDate})`:''}</p>
+    <p className="s2p-help"><span className="end-chip" style={{background:END_KINDS[endKind(r)]+'22',color:END_KINDS[endKind(r)],marginRight:6}}>{endKind(r)}</span>{r.endReason==='무응답'?'DM 후 답장이 없어 자동으로 옮겼어요.':{거절:'협업이 성사되지 않았어요.',하차:'협업 성사 후 진행을 그만뒀어요.'}[endKind(r)]||''}{r.rejectDate?` (거절일 ${r.rejectDate})`:''}</p>
     <button className="btn s2p-ink" onClick={()=>H.current.setStatus(r,r.dmSent==='Y'?'진행중':'컨택 전')}>복구하기</button></>;
   else if(st==='done') action=<>
     <div className="s2p-next"><b>✓ 모든 단계 완료</b></div>
@@ -5810,7 +5811,7 @@ const HOWTO=[
   ['🔎 인플루언서 찾기','이 PC에서 「리스트업 창.bat」을 켜 두면 이 탭 안에 리스트업 프로그램이 나타나요 → 찾기 → 고르기(전부 선택된 채로, 싫은 사람만 눌러 빼기) → PA 리스팅 목록·자동화에 추가하거나 바로 DM. 이미 PA에 있는 사람은 자동으로 빠져요.'],
   ['👥 수기리스트업 · 🟡 리스팅 목록','찾은·직접 추가한 사람이 검수대기로 쌓여요. 관리자가 승인하면 「진행 중」으로 넘어가 DM 대상이 돼요.'],
   ['👥 수기리스트업 · 진행 중','DM 보내면 DM발송 Y. 채널명을 누르면 오른쪽 상세 창에서 단계를 진행해요: DM → 계약서 → 제품 발송 → 광고코드·입금정보 → 광고세팅·입금.'],
-  ['🚫 거절','DM 후 7일 동안 답장이 없으면 자동으로 거절로 옮겨져요. 잘못 옮겨졌으면 상세 창에서 ↩ 복구.'],
+  ['🚫 거절','DM 후 20일 동안 답장이 없으면 자동으로 거절로 옮겨져요. 잘못 옮겨졌으면 상세 창에서 ↩ 복구.'],
   ['🤖 자동리스트업','자동 DM 대상 목록. 답장 오면 답장 Y, 관리자가 승인 Y(진행) / N(거절).'],
   ['📦 출고 · 🎬 영상검수','상세 창에서 제품 발송을 누르면 출고에 자동으로 생겨요. 영상검수에서 광고코드·계약서·라이브·정산을 확인해요.'],
   ['📄 계약서 생성','모델 이름·모델료·날짜를 넣으면 편집 잠금 PDF가 만들어지고 바로 메일로 보낼 수 있어요.'],
