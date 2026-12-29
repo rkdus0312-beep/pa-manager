@@ -9319,11 +9319,13 @@ function AppMain({ authInfo, onLogout }) {
   // 영상검수 채널명 → 그 사람 상세 창(2026-10-21). 컨택현황·자동화에서 채널명(없으면 본명)으로 찾는다.
   function openInfByName(ch,realName){
     const nz=s=>String(s||'').normalize('NFC').trim().toLowerCase().replace(/^@/,'').replace(/\s+/g,'');
-    const keys=[nz(ch),nz(realName)].filter(Boolean); if(!keys.length) return false;
-    for(const [src,rows] of [['s2',brand.step2Rows],['auto',brand.claudeStep2Rows]]){
-      const r=(rows||[]).find(x=>keys.includes(nz(x.name))||keys.includes(nz(igHandle(x.link)))||(realName&&keys.includes(nz(x.realName))));
-      if(r){ setDashInf({src,id:r.id}); return true; } }
-    return false;
+    const c=nz(ch), n=nz(realName); if(!c&&!n) return false;
+    const all=[...(brand.step2Rows||[]).map(x=>({src:'s2',x})),...(brand.claudeStep2Rows||[]).map(x=>({src:'auto',x}))];
+    // 채널명이 같은 사람을 먼저 찾고, 없을 때만 본명으로 찾는다 — 본명을 같이 보면 동명이인(이정민)의 창이 열렸다(2026-12-29)
+    let hit=c&&all.find(({x})=>nz(x.name)===c||nz(x.username)===c||nz(igHandle(x.link))===c);
+    if(!hit&&n){ const same=all.filter(({x})=>nz(x.realName)===n||nz(x.name)===n); if(same.length===1) hit=same[0]; }   // 본명이 같은 사람이 여럿이면 짐작하지 않는다
+    if(!hit) return false;
+    setDashInf({src:hit.src,id:hit.x.id}); return true;
   }
 
   return <>
